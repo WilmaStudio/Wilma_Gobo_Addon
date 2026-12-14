@@ -230,9 +230,67 @@ class WG_OT_select_light(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _active_wilma_light(context):
+    return rig.wilma_light_of(context.active_object) if context else None
+
+
+class WG_OT_exclude_add(bpy.types.Operator):
+    bl_idname = "wilma_gobo.exclude_add"
+    bl_label = "Add to Exclude"
+    bl_description = ("Add the selected objects to this light's exclude list, "
+                      "so the light does not illuminate them")
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _active_wilma_light(context) is not None
+
+    def execute(self, context):
+        lamp = _active_wilma_light(context)
+        if lamp is None:
+            self.report({"WARNING"}, "Select a Wilma Gobos light first")
+            return {"CANCELLED"}
+        added = 0
+        for ob in context.selected_objects:
+            if ob is lamp or ob.type == "LIGHT":
+                continue
+            if ob.get(rig.PLANE_TAG):  # never exclude the gobo plane itself
+                continue
+            if rig.add_exclude(lamp, ob, context):
+                added += 1
+        if added:
+            self.report({"INFO"}, f"Excluded {added} object(s) from {lamp.name}")
+        else:
+            self.report({"WARNING"}, "Select objects to exclude first")
+        return {"FINISHED"}
+
+
+class WG_OT_exclude_remove(bpy.types.Operator):
+    bl_idname = "wilma_gobo.exclude_remove"
+    bl_label = "Remove from Exclude"
+    bl_description = "Let this object be illuminated by the light again"
+    bl_options = {"REGISTER", "UNDO"}
+
+    object_name: bpy.props.StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return _active_wilma_light(context) is not None
+
+    def execute(self, context):
+        lamp = _active_wilma_light(context)
+        if lamp is None:
+            return {"CANCELLED"}
+        ob = context.scene.objects.get(self.object_name)
+        if ob is None:
+            return {"CANCELLED"}
+        rig.remove_exclude(lamp, ob)
+        return {"FINISHED"}
+
+
 CLASSES = (WG_OT_add, WG_OT_three_point, WG_OT_attach, WG_OT_apply_preset,
            WG_OT_remove, WG_OT_random_seed, WG_OT_reset, WG_OT_make_unique,
-           WG_OT_select_light)
+           WG_OT_select_light, WG_OT_exclude_add, WG_OT_exclude_remove)
 
 
 def register():

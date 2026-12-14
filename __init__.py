@@ -4,7 +4,7 @@
 bl_info = {
     "name": "Wilma Gobos",
     "author": "Wilma Studio",
-    "version": (1, 4, 3),
+    "version": (1, 4, 4),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Wilma Gobos",
     "description": "Procedural gobo spot lights with pattern thumbnails",
@@ -23,15 +23,21 @@ def _subscribe():
     bpy.msgbus.clear_by_owner(_owner)
     bpy.msgbus.subscribe_rna(key=(bpy.types.Light, "type"), owner=_owner, args=(),
                              notify=rig.sync_types)
+    # Reflect the active light's own gobo in the browser when the user
+    # clicks a different Wilma light (instead of leaving the last picked one).
+    bpy.msgbus.subscribe_rna(key=(bpy.types.LayerObjects, "active"), owner=_owner,
+                             args=(), notify=props._sync_active_preset)
 
 
 @persistent
 def _on_load(*_args):
     """Rebuild node groups saved with an older add-on version, and watch lamp
-    type changes (subscriptions are cleared when a file loads)."""
+    type changes and active-object changes (subscriptions are cleared when a
+    file loads)."""
     try:
         rig.upgrade_file()
         rig.sync_types()
+        props._sync_active_preset()
     except Exception as e:  # never block file loading
         print("Wilma Gobos: upgrade failed:", e)
     _subscribe()
@@ -43,6 +49,7 @@ def register():
     ui.register()
     bpy.app.handlers.load_post.append(_on_load)
     _subscribe()
+    props._sync_active_preset()
 
 
 def unregister():

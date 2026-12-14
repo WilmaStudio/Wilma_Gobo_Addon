@@ -11,6 +11,7 @@ TAB = "Wilma Gobos"
 ICON_ADD = "OUTLINER_OB_LIGHT"      # Add Wilma Gobos button and Add > Light entry
 ICON_THREE_POINT = "LIGHT"          # Add 3-Point Lights button
 ICON_SETTINGS = "TOOL_SETTINGS"     # Wilma Gobos Settings panel
+ICON_EXCLUDE = "RESTRICT_RENDER_OFF"  # Exclude from Light panel
 
 
 def _shadow(context):
@@ -240,8 +241,40 @@ class WILMA_PT_website(WILMA_PT_base, bpy.types.Panel):
         op.url = "https://wilmastudio.co"
 
 
+class WILMA_PT_exclude(WILMA_PT_base, bpy.types.Panel):
+    """Per-light exclude list: objects the active Wilma light must not
+    illuminate. Shows for both gobo spot lights and the 3-point area lights."""
+    bl_label = "Exclude from Light"
+    bl_idname = "WILMA_PT_exclude"
+
+    @classmethod
+    def poll(cls, context):
+        return rig.wilma_light_of(context.active_object) is not None
+
+    def draw(self, context):
+        lamp = rig.wilma_light_of(context.active_object)
+        layout = self.layout
+        col = layout.column(align=True)
+        col.label(text=f"Objects {lamp.name} won't illuminate", icon=ICON_EXCLUDE)
+        row = col.row()
+        row.scale_y = 1.1
+        row.operator("wilma_gobo.exclude_add", text="Add Selected", icon="ADD")
+        col.separator()
+        excluded = rig.excluded_objects(lamp)
+        if not excluded:
+            col.label(text="None yet \u2014 select objects and Add", icon="INFO")
+        else:
+            box = col.box()
+            bcol = box.column(align=True)
+            for ob in excluded:
+                r = bcol.row(align=True)
+                r.label(text=ob.name, icon="OBJECT_DATA")
+                op = r.operator("wilma_gobo.exclude_remove", text="", icon="X")
+                op.object_name = ob.name
+
+
 CLASSES = (WILMA_PT_library, WILMA_PT_light, WILMA_PT_lamp, WILMA_PT_lamp_beam,
-           WILMA_PT_website)
+           WILMA_PT_exclude, WILMA_PT_website)
 
 
 def draw_add_menu(self, context):

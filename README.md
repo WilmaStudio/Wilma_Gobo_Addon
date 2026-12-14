@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://wilmastudio.co">wilmastudio.co</a>
   &nbsp;&middot;&nbsp;
-  Version 1.4.3
+  Version 1.4.4
   &nbsp;&middot;&nbsp;
   Blender 5.2+
   &nbsp;&middot;&nbsp;
@@ -71,7 +71,7 @@ blocks it).
 
 ## Install
 
-1. Download the latest `Wilma_Gobos_Blender5.2_v1.4.3.zip` from the
+1. Download the latest `Wilma_Gobos_Blender5.2_v1.4.4.zip` from the
    [Releases](../../releases) page.
 2. In Blender 5.2: **Preferences &rsaquo; Get Extensions &rsaquo; drop-down
    menu (top right) &rsaquo; Install from Disk**, then choose the ZIP.
@@ -157,6 +157,15 @@ older file is opened, preserving the input values you saved.
 ---
 
 ## Changelog
+
+### 1.4.4
+- New **Exclude from Light** panel: pick objects you do not want a Wilma
+  light to illuminate and the light skips them (Blender 4.3+ Light Linking,
+  works in Cycles and EEVEE Next). Add selected objects, then remove any
+  with one click. Works for both gobo spot lights and the 3-point area
+  lights.
+- Clicking a Wilma light now shows **that light's own gobo** in the browser
+  (preset and folder), instead of leaving the last one you picked.
 
 ### 1.4.3
 - Fixed: picking a category (folder) blanked the pattern browser &mdash; the

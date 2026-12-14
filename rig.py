@@ -62,6 +62,21 @@ def light_of(ob):
     return None
 
 
+def _in_wilma_collection(ob):
+    return any(c.name == COLLECTION_NAME for c in getattr(ob, "users_collections", ()))
+
+
+def wilma_light_of(ob):
+    """The Wilma-created lamp an object belongs to: a gobo spot light (with
+    its pattern plane) or one of the 3-point area lights. None otherwise."""
+    lamp = light_of(ob)
+    if lamp is not None:
+        return lamp
+    if ob is not None and ob.type == "LIGHT" and _in_wilma_collection(ob):
+        return ob
+    return None
+
+
 def material_of(light_ob):
     plane = plane_of(light_ob)
     if plane is None or not plane.data.materials:
@@ -79,6 +94,13 @@ def current_pattern(light_ob):
     if mat is None:
         return None
     return mat.get("wg_pattern")
+
+
+def current_preset(light_ob):
+    """Preset id last applied to this light (stored on its material), or None.
+    Used to reflect each light's own gobo in the browser when it is selected."""
+    mat = material_of(light_ob)
+    return mat.get("wg_preset") if mat else None
 
 
 # -- naming and collections ---------------------------------------------------------------
@@ -401,6 +423,90 @@ def set_target(light_ob, target):
         con.track_axis = "TRACK_NEGATIVE_Z"  # lamps shine down their -Z axis
         con.up_axis = "UP_Y"
     con.target = target
+
+
+# -- light linking (exclude objects from a lamp) ---------------------------
+
+EXCLUDE_SUFFIX = " Exclude"
+
+
+def _receiver_collection(light_ob):
+    ll = getattr(light_ob, "light_linking", None)
+    return getattr(ll, "receiver_collection", None) if ll is not None else None
+
+
+def exclude_collection(light_ob, context):
+    """The lamp's light-linking receiver collection, created and assigned on
+    first use (Blender 4.3+ Light Linking). Members are kept in EXCLUDE state
+    so the lamp illuminates everything except the listed objects."""
+    ll = getattr(light_ob, "light_linking", None)
+    if ll is None:
+        return None
+    coll = getattr(ll, "receiver_collection", None)
+    if coll is None:
+        name = (light_ob.name + EXCLUDE_SUFFIX).strip()
+        coll = bpy.data.collections.new(name)
+        if context is not None and context.scene is not None:
+            scene_coll = context.scene.collection
+            if not _collection_linked(scene_coll, coll):
+                scene_coll.children.link(coll)
+        try:
+            ll.receiver_collection = coll
+        except Exception:
+            return None
+    return coll
+
+
+def add_exclude(light_ob, target_ob, context=None):
+    """Stop `target_ob` from being illuminated by `light_ob`."""
+    coll = exclude_collection(light_ob, context)
+    if coll is None or target_ob is None or target_ob is light_ob:
+        return False
+    if target_ob.name not in coll.objects:
+        coll.objects.link(target_ob)
+    # flip this member to EXCLUDE (light affects everything except these)
+    objs = list(coll.objects)
+    cos = list(getattr(coll, "collection_objects", []))
+    for i, o in enumerate(objs):
+        if o == target_ob and i < len(cos):
+            member = cos[i]
+            ll = getattr(member, "light_linking", None)
+            if ll is not None:
+                try:
+                    ll.link_state = 'EXCLUDE'
+                except Exception:
+                    pass
+            break
+    return True
+
+
+def remove_exclude(light_ob, target_ob):
+    """Let `target_ob` be illuminated by `light_ob` again."""
+    coll = _receiver_collection(light_ob)
+    if coll is None or target_ob is None:
+        return False
+    if target_ob.name in coll.objects:
+        coll.objects.unlink(target_ob)
+        return True
+    return False
+
+
+def excluded_objects(light_ob):
+    """Objects currently excluded from this lamp (receiver collection members
+    in EXCLUDE state)."""
+    coll = _receiver_collection(light_ob)
+    if coll is None:
+        return []
+    objs = list(coll.objects)
+    cos = list(getattr(coll, "collection_objects", []))
+    out = []
+    for i, o in enumerate(objs):
+        if i < len(cos):
+            ll = getattr(cos[i], "light_linking", None)
+            state = getattr(ll, "link_state", None) if ll is not None else None
+            if state == 'EXCLUDE':
+                out.append(o)
+    return out
 
 
 def create(context, pid="PANES", target=None, reach=1.0):

@@ -48,6 +48,9 @@ def _category_changed(self, context):
     otherwise fall back to the folder's first real preset (items[0] is the
     custom image). Browsing folders must not apply the preset, so the
     switch goes through a guard."""
+    global _preset_guard
+    if _preset_guard:
+        return  # a programmatic sync is driving category + preset together
     items = preset_items(self, context)
     if not items:
         return
@@ -58,13 +61,50 @@ def _category_changed(self, context):
     known = {it[0] for it in items} | {it[4] for it in items}
     if val is not None and val in known:
         return
-    global _preset_guard
     # Use the public property setter, never a raw ID-property write: raw
     # string writes leave the enum in an invalid state, which blanked the
     # pattern icons in the browser.
     _preset_guard = True
     try:
         self.preset = (items[1] if len(items) > 1 else items[0])[0]
+    finally:
+        _preset_guard = False
+
+
+def _sync_active_preset(*_args):
+    """Reflect the active Wilma light's own gobo in the browser. Fires when
+    the user clicks a different light (msgbus on the view layer's active
+    object) and on file load / add-on enable. Writes go through the guard so
+    selecting a light never re-applies its preset."""
+    try:
+        ctx = bpy.context
+        scene = ctx.scene
+        active = ctx.active_object
+    except AttributeError:
+        return
+    if scene is None or active is None:
+        return
+    st = getattr(scene, "wilma_gobo", None)
+    if st is None:
+        return
+    lamp = rig.wilma_light_of(active)
+    if lamp is None:
+        return
+    pid = rig.current_preset(lamp)
+    if not pid:
+        return
+    global _preset_guard
+    _preset_guard = True
+    try:
+        if pid == presets.CUSTOM_ID:
+            if st.preset != presets.CUSTOM_ID:
+                st.preset = presets.CUSTOM_ID
+        else:
+            cat = presets.PRESET_BY_ID[pid][2] if pid in presets.PRESET_BY_ID else None
+            if cat and st.category != cat:
+                st.category = cat
+            if st.preset != pid:
+                st.preset = pid
     finally:
         _preset_guard = False
 
