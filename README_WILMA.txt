@@ -1,9 +1,18 @@
 WILMA GOBOS
 Wilma Studio | https://wilmastudio.co
-Version 1.4.4 | Blender 5.2+
+Version 1.4.5 | Blender 5.2+
 
 Procedural gobo (shadow-pattern) spot lights. Everything is built from shader
 nodes, so there are no image files to manage and every pattern can be tuned.
+
+WHAT'S NEW IN 1.4.5
+- Exclude from Light reworked around one shared "Wilma Excluded" collection:
+  drag objects into it in the Outliner (or select them and press "Add
+  Selected" in the panel) and every Wilma light stops illuminating them.
+  The add-on wires the collection to all of its lights and keeps every
+  member in exclude mode automatically, so dropping things in just works.
+  Pull objects out again any time. The per-light collections of 1.4.4 are
+  merged into the shared one automatically.
 
 WHAT'S NEW IN 1.4.4
 - New "Exclude from Light" panel: select objects you do not want a Wilma

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://wilmastudio.co">wilmastudio.co</a>
   &nbsp;&middot;&nbsp;
-  Version 1.4.4
+  Version 1.4.5
   &nbsp;&middot;&nbsp;
   Blender 5.2+
   &nbsp;&middot;&nbsp;
@@ -71,7 +71,7 @@ blocks it).
 
 ## Install
 
-1. Download the latest `Wilma_Gobos_Blender5.2_v1.4.4.zip` from the
+1. Download the latest `Wilma_Gobos_Blender5.2_v1.4.5.zip` from the
    [Releases](../../releases) page.
 2. In Blender 5.2: **Preferences &rsaquo; Get Extensions &rsaquo; drop-down
    menu (top right) &rsaquo; Install from Disk**, then choose the ZIP.
@@ -157,6 +157,16 @@ older file is opened, preserving the input values you saved.
 ---
 
 ## Changelog
+
+### 1.4.5
+- Reworked **Exclude from Light**: one shared **Wilma Excluded** collection
+  now does it all. Drag objects into it in the Outliner (or select them and
+  press **Add Selected** in the panel) and every Wilma light stops
+  illuminating them &mdash; the add-on keeps the collection wired to all of
+  its lights and keeps every member in exclude mode automatically, so
+  dropping things in just works. Objects can be pulled out again any time.
+- The per-light exclude collections of 1.4.4 are merged into the shared one
+  automatically.
 
 ### 1.4.4
 - New **Exclude from Light** panel: pick objects you do not want a Wilma

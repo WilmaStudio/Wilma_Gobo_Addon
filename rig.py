@@ -425,88 +425,158 @@ def set_target(light_ob, target):
     con.target = target
 
 
-# -- light linking (exclude objects from a lamp) ---------------------------
+# -- light linking (objects excluded from every Wilma light) ----------------
 
-EXCLUDE_SUFFIX = " Exclude"
-
-
-def _receiver_collection(light_ob):
-    ll = getattr(light_ob, "light_linking", None)
-    return getattr(ll, "receiver_collection", None) if ll is not None else None
+EXCLUDED_COLL_NAME = "Wilma Excluded"
+_sync_cache = {}
 
 
-def exclude_collection(light_ob, context):
-    """The lamp's light-linking receiver collection, created and assigned on
-    first use (Blender 4.3+ Light Linking). Members are kept in EXCLUDE state
-    so the lamp illuminates everything except the listed objects."""
-    ll = getattr(light_ob, "light_linking", None)
-    if ll is None:
-        return None
-    coll = getattr(ll, "receiver_collection", None)
+def wilma_lights():
+    """Every add-on light in the file: gobo spot lights (they carry a pattern
+    plane) and the 3-point area lights (members of the Wilma collection)."""
+    out = []
+    for ob in bpy.data.objects:
+        if ob.type == "LIGHT" and (plane_of(ob) is not None or _in_wilma_collection(ob)):
+            out.append(ob)
+    return out
+
+
+def has_wilma_setup():
+    """True when the file has Wilma lights or an exclude list in use."""
+    if wilma_lights():
+        return True
+    coll = bpy.data.collections.get(EXCLUDED_COLL_NAME)
+    return coll is not None and len(list(coll.objects)) > 0
+
+
+def excluded_collection(context=None):
+    """The shared "Wilma Excluded" collection. Everything dropped into it is
+    skipped by every Wilma light (Blender 4.3+ Light Linking). It is linked
+    to the scene so objects can be dragged into it in the Outliner."""
+    coll = bpy.data.collections.get(EXCLUDED_COLL_NAME)
     if coll is None:
-        name = (light_ob.name + EXCLUDE_SUFFIX).strip()
-        coll = bpy.data.collections.new(name)
-        if context is not None and context.scene is not None:
-            scene_coll = context.scene.collection
-            if not _collection_linked(scene_coll, coll):
-                scene_coll.children.link(coll)
-        try:
-            ll.receiver_collection = coll
-        except Exception:
-            return None
+        coll = bpy.data.collections.new(EXCLUDED_COLL_NAME)
+    scene = None
+    try:
+        ctx = context if context is not None else bpy.context
+        scene = getattr(ctx, "scene", None)
+    except AttributeError:
+        scene = None  # no context available (tests, background jobs)
+    if scene is not None:
+        scene_coll = scene.collection
+        if not _collection_linked(scene_coll, coll):
+            scene_coll.children.link(coll)
     return coll
 
 
-def add_exclude(light_ob, target_ob, context=None):
-    """Stop `target_ob` from being illuminated by `light_ob`."""
-    coll = exclude_collection(light_ob, context)
-    if coll is None or target_ob is None or target_ob is light_ob:
+def _flip_exclude_state(coll):
+    """Every member of the exclude collection is an EXCLUDE receiver, no
+    matter how it got in (panel button or Outliner drag & drop - new members
+    default to INCLUDE, which would mean 'light hits ONLY these')."""
+    try:
+        for member in coll.collection_objects:
+            member.light_linking.link_state = 'EXCLUDE'
+        for member in coll.collection_children:
+            member.light_linking.link_state = 'EXCLUDE'
+    except Exception:
+        pass
+
+
+def add_exclude(target_ob, context=None):
+    """Put `target_ob` on the exclude list: no Wilma light will illuminate
+    it. Lights themselves and the hidden gobo planes are never excluded."""
+    if target_ob is None or target_ob.type == "LIGHT" or target_ob.get(PLANE_TAG):
         return False
+    coll = excluded_collection(context)
     if target_ob.name not in coll.objects:
         coll.objects.link(target_ob)
-    # flip this member to EXCLUDE (light affects everything except these)
-    objs = list(coll.objects)
-    cos = list(getattr(coll, "collection_objects", []))
-    for i, o in enumerate(objs):
-        if o == target_ob and i < len(cos):
-            member = cos[i]
-            ll = getattr(member, "light_linking", None)
-            if ll is not None:
-                try:
-                    ll.link_state = 'EXCLUDE'
-                except Exception:
-                    pass
-            break
+    _flip_exclude_state(coll)
     return True
 
 
-def remove_exclude(light_ob, target_ob):
-    """Let `target_ob` be illuminated by `light_ob` again."""
-    coll = _receiver_collection(light_ob)
-    if coll is None or target_ob is None:
+def remove_exclude(target_ob):
+    """Take `target_ob` off the exclude list; Wilma lights light it again."""
+    if target_ob is None:
         return False
-    if target_ob.name in coll.objects:
+    coll = bpy.data.collections.get(EXCLUDED_COLL_NAME)
+    if coll is not None and target_ob.name in coll.objects:
         coll.objects.unlink(target_ob)
         return True
     return False
 
 
-def excluded_objects(light_ob):
-    """Objects currently excluded from this lamp (receiver collection members
-    in EXCLUDE state)."""
-    coll = _receiver_collection(light_ob)
-    if coll is None:
-        return []
-    objs = list(coll.objects)
-    cos = list(getattr(coll, "collection_objects", []))
-    out = []
-    for i, o in enumerate(objs):
-        if i < len(cos):
-            ll = getattr(cos[i], "light_linking", None)
-            state = getattr(ll, "link_state", None) if ll is not None else None
-            if state == 'EXCLUDE':
-                out.append(o)
-    return out
+def excluded_objects():
+    """Objects currently on the exclude list."""
+    coll = bpy.data.collections.get(EXCLUDED_COLL_NAME)
+    return list(coll.objects) if coll else []
+
+
+def link_exclude(lamp_ob, context=None):
+    """Point one lamp's light-linking receiver at the shared exclude
+    collection right away (used when a light is created)."""
+    ll = getattr(lamp_ob, "light_linking", None)
+    if ll is None:
+        return False
+    try:
+        ll.receiver_collection = excluded_collection(context)
+        lamp_ob.update_tag()
+        return True
+    except Exception:
+        return False
+
+
+def sync_excludes(*_args):
+    """Keep every Wilma light pointed at the shared exclude collection and
+    every member in EXCLUDE state. Runs on file load, add-on enable, scene
+    changes (depsgraph) and after the panel's add/remove buttons - this is
+    what makes dragging objects into "Wilma Excluded" in the Outliner work.
+    Also migrates the per-light exclude collections of v1.4.4."""
+    if (EXCLUDED_COLL_NAME not in bpy.data.collections
+            and COLLECTION_NAME not in bpy.data.collections):
+        _sync_cache.clear()
+        return  # nothing Wilma-related in this file
+    lights = wilma_lights()
+    coll = bpy.data.collections.get(EXCLUDED_COLL_NAME)
+    members = tuple(o.name for o in coll.objects) if coll else ()
+    children = tuple(c.name for c in coll.children) if coll else ()
+    linked = True
+    if coll is not None:
+        try:
+            linked = _collection_linked(bpy.context.scene.collection, coll)
+        except Exception:
+            linked = True  # no usable context right now (background mode)
+    key = (members, children, tuple(o.name for o in lights), linked)
+    if not lights and not coll:
+        _sync_cache.clear()
+        return
+    if _sync_cache.get("key") == key:
+        return  # nothing changed since the last pass
+    _sync_cache["key"] = key
+    coll = excluded_collection()  # creates it and links it to the scene
+    for lamp in lights:
+        ll = getattr(lamp, "light_linking", None)
+        if ll is None:
+            continue
+        old = getattr(ll, "receiver_collection", None)
+        if old is coll:
+            continue
+        # migrate members of an old per-light exclude collection (v1.4.4)
+        if old is not None:
+            for o in list(old.objects):
+                if o.name not in coll.objects:
+                    coll.objects.link(o)
+                old.objects.unlink(o)  # objects can live in several collections
+            if old.name.endswith(" Exclude") and len(list(old.objects)) == 0:
+                try:
+                    bpy.data.collections.remove(old)
+                except Exception:
+                    pass
+        try:
+            ll.receiver_collection = coll
+            lamp.update_tag()
+        except Exception:
+            pass
+    _flip_exclude_state(coll)
 
 
 def create(context, pid="PANES", target=None, reach=1.0):
@@ -526,6 +596,7 @@ def create(context, pid="PANES", target=None, reach=1.0):
     lamp.shadow_soft_size = 0.0  # sharp, like a gobo projector; raise for softer shadows
     ob = bpy.data.objects.new(name, lamp)
     wilma_collection(context).objects.link(ob)
+    link_exclude(ob, context)
     ob.location = target + Vector((1.5, -2.5, 3.5)) * max(1.0, reach)
     context.view_layer.update()
     aim(ob, target)

@@ -92,6 +92,7 @@ class WG_OT_three_point(bpy.types.Operator):
             lamp.size = size
             ob = bpy.data.objects.new(name, lamp)
             coll.objects.link(ob)
+            rig.link_exclude(ob, context)
             ob.location = loc
             rig.set_target(ob, subject)
             created.append(ob)
@@ -230,62 +231,45 @@ class WG_OT_select_light(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _active_wilma_light(context):
-    return rig.wilma_light_of(context.active_object) if context else None
-
-
 class WG_OT_exclude_add(bpy.types.Operator):
     bl_idname = "wilma_gobo.exclude_add"
     bl_label = "Add to Exclude"
-    bl_description = ("Add the selected objects to this light's exclude list, "
-                      "so the light does not illuminate them")
+    bl_description = ("Put the selected objects on the exclude list: no Wilma "
+                      "light will illuminate them. Objects can also be dragged "
+                      "into the 'Wilma Excluded' collection in the Outliner")
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return _active_wilma_light(context) is not None
+        return any(o.type != "LIGHT" and not o.get(rig.PLANE_TAG)
+                   for o in context.selected_objects)
 
     def execute(self, context):
-        lamp = _active_wilma_light(context)
-        if lamp is None:
-            self.report({"WARNING"}, "Select a Wilma Gobos light first")
-            return {"CANCELLED"}
         added = 0
         for ob in context.selected_objects:
-            if ob is lamp or ob.type == "LIGHT":
-                continue
-            if ob.get(rig.PLANE_TAG):  # never exclude the gobo plane itself
-                continue
-            if rig.add_exclude(lamp, ob, context):
+            if rig.add_exclude(ob, context):
                 added += 1
         if added:
-            self.report({"INFO"}, f"Excluded {added} object(s) from {lamp.name}")
-        else:
-            self.report({"WARNING"}, "Select objects to exclude first")
-        return {"FINISHED"}
+            self.report({"INFO"}, f"Excluded {added} object(s) from all Wilma lights")
+            return {"FINISHED"}
+        self.report({"WARNING"}, "Select objects to exclude first")
+        return {"CANCELLED"}
 
 
 class WG_OT_exclude_remove(bpy.types.Operator):
     bl_idname = "wilma_gobo.exclude_remove"
     bl_label = "Remove from Exclude"
-    bl_description = "Let this object be illuminated by the light again"
+    bl_description = ("Take this object off the exclude list; Wilma lights "
+                      "illuminate it again")
     bl_options = {"REGISTER", "UNDO"}
 
     object_name: bpy.props.StringProperty()
 
-    @classmethod
-    def poll(cls, context):
-        return _active_wilma_light(context) is not None
-
     def execute(self, context):
-        lamp = _active_wilma_light(context)
-        if lamp is None:
-            return {"CANCELLED"}
         ob = context.scene.objects.get(self.object_name)
-        if ob is None:
-            return {"CANCELLED"}
-        rig.remove_exclude(lamp, ob)
-        return {"FINISHED"}
+        if ob is not None and rig.remove_exclude(ob):
+            return {"FINISHED"}
+        return {"CANCELLED"}
 
 
 CLASSES = (WG_OT_add, WG_OT_three_point, WG_OT_attach, WG_OT_apply_preset,

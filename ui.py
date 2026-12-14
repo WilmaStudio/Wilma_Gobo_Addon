@@ -242,27 +242,28 @@ class WILMA_PT_website(WILMA_PT_base, bpy.types.Panel):
 
 
 class WILMA_PT_exclude(WILMA_PT_base, bpy.types.Panel):
-    """Per-light exclude list: objects the active Wilma light must not
-    illuminate. Shows for both gobo spot lights and the 3-point area lights."""
+    """Exclude list shared by every Wilma light: objects dropped into the
+    "Wilma Excluded" collection (or added with the button) get no light
+    from any of them. Works for gobo spot lights and 3-point lights alike."""
     bl_label = "Exclude from Light"
     bl_idname = "WILMA_PT_exclude"
 
     @classmethod
     def poll(cls, context):
-        return rig.wilma_light_of(context.active_object) is not None
+        return rig.has_wilma_setup()
 
     def draw(self, context):
-        lamp = rig.wilma_light_of(context.active_object)
         layout = self.layout
         col = layout.column(align=True)
-        col.label(text=f"Objects {lamp.name} won't illuminate", icon=ICON_EXCLUDE)
+        col.label(text="Wilma lights skip everything in the", icon=ICON_EXCLUDE)
+        col.label(text="'Wilma Excluded' collection (Outliner drag & drop)")
         row = col.row()
         row.scale_y = 1.1
         row.operator("wilma_gobo.exclude_add", text="Add Selected", icon="ADD")
         col.separator()
-        excluded = rig.excluded_objects(lamp)
+        excluded = rig.excluded_objects()
         if not excluded:
-            col.label(text="None yet \u2014 select objects and Add", icon="INFO")
+            col.label(text="None yet", icon="INFO")
         else:
             box = col.box()
             bcol = box.column(align=True)
