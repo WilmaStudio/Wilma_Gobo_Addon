@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://wilmastudio.co">wilmastudio.co</a>
   &nbsp;&middot;&nbsp;
-  Version 1.4.5
+  Version 1.5.2
   &nbsp;&middot;&nbsp;
   Blender 5.2+
   &nbsp;&middot;&nbsp;
@@ -71,7 +71,7 @@ blocks it).
 
 ## Install
 
-1. Download the latest `Wilma_Gobos_Blender5.2_v1.4.5.zip` from the
+1. Download the latest `Wilma_Gobos_Blender5.2_v1.5.2.zip` from the
    [Releases](../../releases) page.
 2. In Blender 5.2: **Preferences &rsaquo; Get Extensions &rsaquo; drop-down
    menu (top right) &rsaquo; Install from Disk**, then choose the ZIP.
@@ -156,7 +156,60 @@ older file is opened, preserving the input values you saved.
 
 ---
 
+## What's new in 1.5
+
+A rewrite focused on speed, a cleaner panel layout and a more robust install/uninstall. Every pattern group and all 128 presets are identical to 1.4.5, and files saved with 1.4.5 open and keep their values.
+
+### Performance
+- **Prebuilt node-group library.** The 43 pattern groups now ship baked into `data/patterns.blend` and are appended on demand (tens of milliseconds) instead of being generated node by node at runtime (up to several seconds per pattern). Applying all 128 presets went from about 31 s to about 2 s.
+- **Cheaper background work.** The Outliner "exclude" sync only runs when collections change, not while you move objects or play an animation.
+- **Leaner light creation.** No forced view-layer update, and a preset is applied once instead of twice.
+
+### New panel layout
+- Colour icons for every section and button.
+- Bigger **Add** button; the active light sits on top with **Gobo On/Off**, **Duplicate** and **Remove**.
+- **Pattern / Placement / Finish** sub-panels. New controls: Focus distance, Rotation, Offset X/Y, Strength, Contrast, Tint and Iris (round edge).
+- Dedicated **Haze** panel with a switch and a density slider.
+- The **Light** panel also edits the Key / Fill / Rim lights from the 3-point setup.
+- Panels show controls only, without explanatory text (tooltips still explain each control).
+
+### New
+- **Duplicate Gobo Light** button. A plain Shift+D leaves the hidden pattern plane behind (it cannot be selected); this copies the light together with its own pattern and material.
+- Pattern thumbnail is shown next to the selected preset name.
+
+### Fixes
+- Installing from the UI failed with `'_RestrictData' object has no attribute 'collections'`. Registration no longer reads file data, and a failed registration rolls everything back, so disabling or removing the add-on leaves nothing behind.
+- The exclude list stopped following Outliner drag and drop after opening a `.blend` file (the handler was not persistent).
+- **Custom Image** without a file no longer tints the light magenta; a white placeholder is used until an image is picked.
+- No more enum warnings in the console when switching categories.
+
+### Code
+- Split into small modules: `constants`, `nodekit`, `patterns`, `library`, `presets`, `rig`, `linking`, `lights`, `atmosphere`, `props`, `ops`, `ui`, `icons`, `thumbs`.
+- Dead code removed; the pattern builders themselves are unchanged.
+
+### Testing
+Tested in real Blender (the `bpy` module) on **5.2.0 LTS, 5.2.5 LTS and 5.3.1**:
+- 30 functional tests (operators, presets, custom images, 3-point, duplicate, exclude list, haze, lamp-type change, save/load, upgrade of older files, panel drawing, clean unregister).
+- Cycles render checks: gobo shadows, Invert, blank custom image and the exclude list.
+- All 128 presets compared value by value against 1.4.5.
+- A file saved with 1.4.5 opened with 1.5.
+- Install, enable, use, disable and uninstall as a real extension, and Blender's extension validator.
+
+### For developers
+After changing a pattern in `patterns.py` (or `GROUP_VERSION`), rebuild the library with Blender 5.2:
+
+```
+blender -b --factory-startup --python tools/build_library.py
+```
+
+Set `WILMA_GOBO_DEV=1` to ignore the library and build groups from code while you work. The icons are drawn by `tools/make_icons.py` (needs Pillow).
+
+---
+
 ## Changelog
+
+### 1.5.2
+- Release build of the **1.5** rewrite described in [*What's new in 1.5*](#what-s-new-in-1-5) above: prebuilt node-group library (applying all 128 presets ~31 s → ~2 s), new colour-icon panel layout with Pattern / Placement / Finish sub-panels and a dedicated Haze panel, **Duplicate Gobo Light**, robust install/uninstall with full rollback, persistent exclude-list sync, and a white placeholder for blank Custom Image. Files saved with 1.4.5 open and keep their values.
 
 ### 1.4.5
 - Reworked **Exclude from Light**: one shared **Wilma Excluded** collection

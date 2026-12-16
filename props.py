@@ -1,278 +1,263 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Settings. Per-light settings are views onto the rig (custom properties and
-material nodes), so nothing here has to be kept in sync."""
+"""Settings.
+
+Per-light settings are views onto the rig (custom properties and material
+nodes), so nothing here has to be kept in sync with the file's data.
+"""
+
+import contextlib
 
 import bpy
 
-from . import patterns, presets, rig, thumbs
+from . import atmosphere, patterns, presets, rig, thumbs
+from .constants import (
+    DEFAULT_DISTANCE,
+    DEFAULT_SIZE,
+    DISTANCE,
+    N_FINISH,
+    N_TRANSFORM,
+    PLANE_TAG,
+    SIZE,
+)
 
-PATTERN_ITEMS = [(p.id, p.label, p.description, p.icon, i)
-                 for i, p in enumerate(patterns.PATTERNS)]
-PATTERN_ITEMS.append((patterns.IMAGE, "Image", "Use your own black and white image",
-                      "IMAGE_DATA", len(PATTERN_ITEMS)))
-PATTERN_IDS = [it[0] for it in PATTERN_ITEMS]
+# -- preset browser ---------------------------------------------------------------------------
 
-_preset_items = []  # Blender needs references to dynamic enum items kept alive
-
-
-def preset_items(self, context):
-    cat = self.category if self else "ALL"
-    _preset_items.clear()
-    # "Custom Image" is always the first thing in the browser, in every category
-    _preset_items.append((presets.CUSTOM_ID, presets.CUSTOM_LABEL, presets.CUSTOM_DESC,
-                          thumbs.icon(presets.CUSTOM_ID), len(presets.PRESETS)))
-    for i, (pid, label, pcat, pattern, _) in presets.preset_order():
-        if cat != "ALL" and pcat != cat:
-            continue
-        desc = patterns.PATTERN_BY_ID[pattern].description
-        _preset_items.append((pid, label, desc, thumbs.icon(pid), i))
-    return _preset_items
+_items_by_category = {}  # Blender needs the item lists kept alive
+_syncing = False         # True while the add-on itself moves the browser selection
 
 
-def _active_shadow(context):
+@contextlib.contextmanager
+def _silent():
+    """Changes made inside do not re-apply the preset to the active light."""
+    global _syncing
+    _syncing = True
+    try:
+        yield
+    finally:
+        _syncing = False
+
+
+def preset_items(self, _context):
+    """Browser items of the chosen category. "Custom Image" always leads."""
+    category = self.category if self else "ALL"
+    items = _items_by_category.get(category)
+    if items is None:
+        items = [(presets.CUSTOM_ID, presets.CUSTOM_LABEL, presets.CUSTOM_DESC,
+                  thumbs.icon(presets.CUSTOM_ID), len(presets.PRESETS))]
+        for index, (pid, label, cat, pattern, _values) in presets.preset_order():
+            if category in {"ALL", cat}:
+                description = patterns.PATTERN_BY_ID[pattern].description
+                items.append((pid, label, description, thumbs.icon(pid), index))
+        _items_by_category[category] = items
+    return items
+
+
+def _active_gobo_light(context):
     return rig.light_of(context.active_object) if context else None
 
 
-def _preset_changed(self, context):
-    if _preset_guard:
-        return  # a folder switch just moved the selection, do not apply
-    if _active_shadow(context) is not None:
-        bpy.ops.wilma_gobo.apply_preset(preset=self.preset)
+def _on_preset_changed(self, context):
+    """Picking a preset changes the active gobo light (if there is one)."""
+    if _syncing:
+        return
+    light = _active_gobo_light(context)
+    if light is not None:
+        rig.apply_preset(light, self.preset, self.image_path)
 
 
-_preset_guard = False
-
-
-def _category_changed(self, context):
-    """Keep the current preset when it also exists in the new folder;
-    otherwise fall back to the folder's first real preset (items[0] is the
-    custom image). Browsing folders must not apply the preset, so the
-    switch goes through a guard."""
-    global _preset_guard
-    if _preset_guard:
-        return  # a programmatic sync is driving category + preset together
+def _on_category_changed(self, context):
+    """Keep the current preset when the new folder also has it; otherwise fall
+    back to the folder's first preset. Browsing folders never applies one."""
+    if _syncing:
+        return
     items = preset_items(self, context)
-    if not items:
+    # read the raw enum number: asking for the identifier of a value the new
+    # folder does not contain would only make Blender print a warning
+    if self.get("preset", 0) in {item[4] for item in items}:
         return
-    val = self.get("preset")
-    # Blender stores dynamic enum values as the item number (int) or the
-    # identifier (string) depending on the build - accept both here. A
-    # string-only check misread real Blender and reset on every switch.
-    known = {it[0] for it in items} | {it[4] for it in items}
-    if val is not None and val in known:
-        return
-    # Use the public property setter, never a raw ID-property write: raw
-    # string writes leave the enum in an invalid state, which blanked the
-    # pattern icons in the browser.
-    _preset_guard = True
-    try:
+    with _silent():
         self.preset = (items[1] if len(items) > 1 else items[0])[0]
-    finally:
-        _preset_guard = False
 
 
-def _sync_active_preset(*_args):
-    """Reflect the active Wilma light's own gobo in the browser. Fires when
-    the user clicks a different light (msgbus on the view layer's active
-    object) and on file load / add-on enable. Writes go through the guard so
-    selecting a light never re-applies its preset."""
+def sync_active_preset(*_args):
+    """Show the active gobo light's own preset (and folder) in the browser.
+    Runs when the active object changes and on file load / add-on enable."""
     try:
-        ctx = bpy.context
-        scene = ctx.scene
-        active = ctx.active_object
-    except AttributeError:
+        context = bpy.context
+        scene, active = context.scene, context.active_object
+    except AttributeError:  # restricted context while the add-on registers
         return
-    if scene is None or active is None:
+    settings = getattr(scene, "wilma_gobo", None) if scene else None
+    light = rig.light_of(active)
+    preset_id = rig.current_preset(light) if light else None
+    if settings is None or not preset_id:
         return
-    st = getattr(scene, "wilma_gobo", None)
-    if st is None:
-        return
-    lamp = rig.wilma_light_of(active)
-    if lamp is None:
-        return
-    pid = rig.current_preset(lamp)
-    if not pid:
-        return
-    global _preset_guard
-    _preset_guard = True
-    try:
-        if pid == presets.CUSTOM_ID:
-            if st.preset != presets.CUSTOM_ID:
-                st.preset = presets.CUSTOM_ID
-        else:
-            cat = presets.PRESET_BY_ID[pid][2] if pid in presets.PRESET_BY_ID else None
-            if cat and st.category != cat:
-                st.category = cat
-            if st.preset != pid:
-                st.preset = pid
-    finally:
-        _preset_guard = False
+    with _silent():
+        info = presets.PRESET_BY_ID.get(preset_id)
+        if info and settings.category != info[2]:
+            settings.category = info[2]
+        if settings.get("preset", 0) != presets.number_of(preset_id):
+            settings.preset = preset_id
 
 
-def _image_path_changed(self, context):
+def _on_image_path_changed(self, context):
     """Typing or browsing a path reloads the image of the active light when it
-    is using the custom image."""
-    ob = _active_shadow(context)
-    if ob is not None and rig.current_pattern(ob) == patterns.IMAGE:
-        rig.set_image(ob, self.image_path)
+    uses the custom image."""
+    light = _active_gobo_light(context)
+    if light is not None and rig.current_pattern(light) == patterns.IMAGE:
+        rig.set_image(light, self.image_path)
 
 
-def _target_poll(self, ob):
-    return not ob.get(rig.PLANE_TAG)  # not the hidden gobo planes
+def _target_poll(_self, ob):
+    return not ob.get(PLANE_TAG)  # not the hidden gobo planes
 
 
-_clearing = False
-
-
-def _light_target_changed(self, context):
+def _on_light_target_picked(self, _context):
     """Picking a target on a light that has none yet adds the Track To
-    constraint at once. From then on the field shows the constraint's own
-    target, so this pointer only ever carries the pick."""
-    global _clearing
-    ob = rig.light_of(self.id_data)
-    if _clearing or ob is None or self.target is None:
+    constraint at once; from then on the panel edits the constraint itself, so
+    this pointer only ever carries the pick and is cleared again."""
+    light = rig.light_of(self.id_data)
+    if _syncing or light is None or self.target is None:
         return
-    rig.set_target(ob, self.target)
-    _clearing = True
-    try:
+    rig.set_target(light, self.target)
+    with _silent():
         self.target = None
-    finally:
-        _clearing = False
+
+
+# -- scene settings -----------------------------------------------------------------------------
 
 
 def _get_haze(self):
-    return rig.haze_node(self.id_data.world) is not None
+    return atmosphere.haze_enabled(self.id_data)
 
 
 def _set_haze(self, value):
-    rig.set_haze(self.id_data, value)
+    atmosphere.set_haze(self.id_data, value)
 
 
 def _get_haze_density(self):
-    n = rig.haze_node(self.id_data.world)
-    return n.inputs["Density"].default_value if n else 0.03
+    return atmosphere.haze_density(self.id_data)
 
 
 def _set_haze_density(self, value):
-    n = rig.haze_node(self.id_data.world)
-    if n:
-        n.inputs["Density"].default_value = value
+    atmosphere.set_haze_density(self.id_data, value)
 
 
 class WG_SceneSettings(bpy.types.PropertyGroup):
     category: bpy.props.EnumProperty(
-        name="Category", items=presets.CATEGORIES, update=_category_changed)
+        name="Category", items=presets.CATEGORIES, update=_on_category_changed)
     preset: bpy.props.EnumProperty(
-        name="Preset", items=preset_items, update=_preset_changed,
-        description="Shadow pattern. Picking one changes the active shadow light")
+        name="Preset", items=preset_items, update=_on_preset_changed,
+        description="Shadow pattern. Picking one changes the active gobo light")
     image_path: bpy.props.StringProperty(
-        name="Image", subtype="FILE_PATH", update=_image_path_changed,
-        description="Path of your own image. White lets light through, black blocks it")
+        name="Image", subtype="FILE_PATH", update=_on_image_path_changed,
+        description="Your own image. White lets light through, black blocks it")
     target: bpy.props.PointerProperty(
         name="Target", type=bpy.types.Object, poll=_target_poll,
-        description="Object new Wilma Gobos lights follow with a Track To constraint "
+        description="Object new gobo lights follow with a Track To constraint "
                     "(they are aimed at the 3D cursor if empty)")
     haze: bpy.props.BoolProperty(
         name="Haze", get=_get_haze, set=_set_haze,
-        description="Fill the world with a thin volume so the light draws visible beams "
+        description="Fill the world with a thin volume so lights draw visible beams "
                     "(slower to render)")
     haze_density: bpy.props.FloatProperty(
         name="Density", min=0.0, soft_max=0.5, precision=3, step=0.1,
-        get=_get_haze_density, set=_set_haze_density)
+        get=_get_haze_density, set=_set_haze_density,
+        description="How thick the haze is")
+
+
+# -- per-light settings (views onto the rig) -----------------------------------------------
 
 
 def _light(self):
     return rig.light_of(self.id_data)
 
 
-def _get_pattern(self):
-    pid = rig.current_pattern(_light(self))
-    return PATTERN_IDS.index(pid) if pid in PATTERN_IDS else 0
-
-
-def _set_pattern(self, value):
-    ob = _light(self)
-    if ob is not None:
-        rig.set_pattern(ob, PATTERN_IDS[value])
-
-
-def _custom_getter(key, default):
+def _custom_property(key, default):
+    """Getter/setter pair for a custom property on the lamp object."""
     def get(self):
-        ob = _light(self)
-        return float(ob.get(key, default)) if ob else default
+        light = _light(self)
+        return float(light.get(key, default)) if light else default
 
     def set(self, value):
-        ob = _light(self)
-        if ob is not None:
-            ob[key] = value
-            ob.update_tag()  # re-evaluate the plane drivers
+        light = _light(self)
+        if light is not None:
+            light[key] = value
+            light.update_tag()  # re-evaluate the plane drivers
 
     return get, set
 
 
-def _look_getter(node_name, socket, default, boolean=False):
-    """Property view onto an input of the Transform / Finish node of the active
+def _node_input(node_name, socket, default, boolean=False):
+    """Getter/setter pair for an input of the Transform / Finish node of the
     light's material. Toggles are stored as 0/1 floats in the node."""
     def get(self):
-        n = rig.node(_light(self), node_name)
-        if n is None:
+        group_node = rig.node(_light(self), node_name)
+        if group_node is None:
             return default
-        v = n.inputs[socket].default_value
-        return v > 0.5 if boolean else float(v)
+        value = group_node.inputs[socket].default_value
+        return value > 0.5 if boolean else float(value)
 
     def set(self, value):
-        n = rig.node(_light(self), node_name)
-        if n is not None:
-            n.inputs[socket].default_value = (1.0 if value else 0.0) if boolean else value
+        group_node = rig.node(_light(self), node_name)
+        if group_node is not None:
+            group_node.inputs[socket].default_value = float(value) if not boolean else (
+                1.0 if value else 0.0)
 
     return get, set
 
 
-_get_dist, _set_dist = _custom_getter(rig.DISTANCE, 1.0)
-_get_size, _set_size = _custom_getter(rig.SIZE, 2.0)
-_get_pscale, _set_pscale = _look_getter(rig.N_TRANSFORM, "Scale", 1.0)
-_get_flip, _set_flip = _look_getter(rig.N_TRANSFORM, "Flip", False, boolean=True)
-_get_invert, _set_invert = _look_getter(rig.N_FINISH, "Invert", False, boolean=True)
+_get_distance, _set_distance = _custom_property(DISTANCE, DEFAULT_DISTANCE)
+_get_size, _set_size = _custom_property(SIZE, DEFAULT_SIZE)
+_get_flip, _set_flip = _node_input(N_TRANSFORM, "Flip", False, boolean=True)
+_get_invert, _set_invert = _node_input(N_FINISH, "Invert", False, boolean=True)
 
 
 class WG_ObjectSettings(bpy.types.PropertyGroup):
     target: bpy.props.PointerProperty(
-        name="Target", type=bpy.types.Object, poll=_target_poll, update=_light_target_changed,
+        name="Target", type=bpy.types.Object, poll=_target_poll,
+        update=_on_light_target_picked,
         description="Object this light follows, using a Track To constraint")
-    pattern_scale: bpy.props.FloatProperty(
-        name="Scale", min=0.01, soft_max=10.0, precision=3, step=10,
-        get=_get_pscale, set=_set_pscale,
-        description="Scale the whole pattern. Above 1 enlarges it, below 1 shrinks it")
     flip: bpy.props.BoolProperty(
         name="Flip", get=_get_flip, set=_set_flip,
         description="Mirror the pattern left to right")
     invert: bpy.props.BoolProperty(
         name="Invert", get=_get_invert, set=_set_invert,
-        description="Swap light and shadow: what was open becomes blocked and the other way round")
-    pattern: bpy.props.EnumProperty(
-        name="Pattern", items=PATTERN_ITEMS, get=_get_pattern, set=_set_pattern,
-        description="Procedural pattern (resets its settings)")
+        description="Swap light and shadow: what was open becomes blocked and the other "
+                    "way round")
     distance: bpy.props.FloatProperty(
         name="Focus Distance", subtype="DISTANCE", min=0.001, soft_max=10.0,
-        get=_get_dist, set=_set_dist,
+        get=_get_distance, set=_set_distance,
         description="Distance from the lamp to the pattern. Further away gives sharper "
-                    "shadows (and, for Sun and Area lamps, moves the pattern)")
+                    "shadows")
     size: bpy.props.FloatProperty(
         name="Pattern Size", subtype="DISTANCE", min=0.001, soft_max=50.0,
         get=_get_size, set=_set_size,
-        description="Width of the pattern plane (Sun, Area and Point lamps; Spot "
-                    "lamps fit the cone automatically)")
+        description="Width of the pattern plane (Sun, Area and Point lamps; Spot lamps "
+                    "fit the cone automatically)")
+
+
+CLASSES = (WG_SceneSettings, WG_ObjectSettings)
 
 
 def register():
-    bpy.utils.register_class(WG_SceneSettings)
-    bpy.utils.register_class(WG_ObjectSettings)
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
     bpy.types.Scene.wilma_gobo = bpy.props.PointerProperty(type=WG_SceneSettings)
     bpy.types.Object.wilma_gobo = bpy.props.PointerProperty(type=WG_ObjectSettings)
 
 
 def unregister():
-    del bpy.types.Object.wilma_gobo
-    del bpy.types.Scene.wilma_gobo
-    bpy.utils.unregister_class(WG_ObjectSettings)
-    bpy.utils.unregister_class(WG_SceneSettings)
+    for owner in (bpy.types.Object, bpy.types.Scene):
+        if hasattr(owner, "wilma_gobo"):
+            del owner.wilma_gobo
+    for cls in reversed(CLASSES):
+        _unregister_class(cls)
+    _items_by_category.clear()
+
+
+def _unregister_class(cls):
+    try:
+        bpy.utils.unregister_class(cls)
+    except RuntimeError:  # was never registered
+        pass

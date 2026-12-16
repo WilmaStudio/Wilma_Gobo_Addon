@@ -1,20 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Built-in looks: a pattern plus input values.
 
-Values are node input names. Plain names are looked up in the pattern,
-then the placement ("Transform") and finish groups; use "Transform.Scale"
-or "Finish.Invert" to be explicit. Angles are in degrees here.
+Values are node input names. Plain names are looked up in the pattern, then
+the placement ("Transform") and finish groups; use "Transform.Scale" or
+"Finish.Invert" to be explicit. Angles are in degrees here.
 """
 
 import math
 
 from . import patterns
 
-# The preset browser reads as tidy folders: presets are shown grouped by
-# category (Frames, Meshwork, Botanical, Atmosphere, Graphic, Lines & Shapes)
-# in the order the categories are declared. Keep the folder list at ten or
-# fewer so the browser never becomes an endless tree. The original index is
-# still carried as the enum number, keeping identifiers stable.
+# The browser shows presets grouped by category, in the order the categories
+# are declared (keep the list at ten folders or fewer). Each preset's index in
+# PRESETS is its enum number, so saved selections stay valid.
 
 # (id, label, category, pattern id, values)
 PRESETS = [
@@ -185,11 +183,20 @@ def preset_order():
         yield i, PRESETS[i]
 
 
+PRESET_INDEX = {p[0]: i for i, p in enumerate(PRESETS)}
+
 # The first entry of the browser: the user's own image instead of a procedural
 # pattern. It is not part of PRESETS (it has no pattern values or category).
 CUSTOM_ID = "CUSTOM_IMAGE"
 CUSTOM_LABEL = "Custom Image"
 CUSTOM_DESC = "Use your own black and white image (white lets light through, black blocks it)"
+
+
+def number_of(preset_id):
+    """The enum number the browser uses for a preset (see props.preset_items)."""
+    if preset_id == CUSTOM_ID:
+        return len(PRESETS)
+    return PRESET_INDEX[preset_id]
 
 
 def pattern_of(preset_id):
@@ -200,12 +207,13 @@ def pattern_of(preset_id):
 
 
 def converted(pid, values):
-    """Degrees -> radians for ANGLE inputs."""
-    angle_names = {spec[0] for spec in patterns.PATTERN_BY_ID[pid].inputs
-                   if len(spec) > 5 and spec[5] == "ANGLE"}
-    angle_names |= {"Transform.Rotation", "Rotation"} - {spec[0] for spec in
-                                                        patterns.PATTERN_BY_ID[pid].inputs}
-    out = {}
-    for k, v in values.items():
-        out[k] = math.radians(v) if k in angle_names else v
-    return out
+    """Preset values with their angles converted from degrees to radians."""
+    own = {spec[0]: spec for spec in patterns.PATTERN_BY_ID[pid].inputs}
+
+    def is_angle(key):
+        spec = own.get(key)
+        if spec is not None:
+            return len(spec) > 5 and spec[5] == "ANGLE"
+        return key in {"Rotation", "Transform.Rotation"}  # the placement group's
+
+    return {k: math.radians(v) if is_angle(k) else v for k, v in values.items()}

@@ -4,7 +4,7 @@
 bl_info = {
     "name": "Wilma Gobos",
     "author": "Wilma Studio",
-    "version": (1, 4, 5),
+    "version": (1, 5, 2),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Wilma Gobos",
     "description": "Procedural gobo spot lights with pattern thumbnails",
@@ -14,55 +14,72 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import ops, props, rig, thumbs, ui
+from . import icons, linking, ops, props, rig, thumbs, ui
 
-_owner = object()
+_owner = object()  # owner of the msgbus subscriptions
 
 
 def _subscribe():
     bpy.msgbus.clear_by_owner(_owner)
+    # rebuild the plane drivers when a lamp's type changes
     bpy.msgbus.subscribe_rna(key=(bpy.types.Light, "type"), owner=_owner, args=(),
                              notify=rig.sync_types)
-    # Reflect the active light's own gobo in the browser when the user
-    # clicks a different Wilma light (instead of leaving the last picked one).
-    bpy.msgbus.subscribe_rna(key=(bpy.types.LayerObjects, "active"), owner=_owner,
-                             args=(), notify=props._sync_active_preset)
+    # show a gobo light's own preset in the browser when it becomes active
+    bpy.msgbus.subscribe_rna(key=(bpy.types.LayerObjects, "active"), owner=_owner, args=(),
+                             notify=props.sync_active_preset)
+
+
+def _prepare_file():
+    """Replace node groups saved by an older version, re-point the lights at
+    the exclude collection and show the active light's preset."""
+    rig.upgrade_file()
+    linking.sync()
+    rig.sync_types()
+    props.sync_active_preset()
 
 
 @persistent
 def _on_load(*_args):
-    """Rebuild node groups saved with an older add-on version, keep every
-    Wilma light pointed at the exclude collection, and refresh subscriptions
-    (they are cleared when a file loads)."""
     try:
-        rig.upgrade_file()
-        rig.sync_excludes()
-        rig.sync_types()
-        props._sync_active_preset()
-    except Exception as e:  # never block file loading
-        print("Wilma Gobos: upgrade failed:", e)
+        _prepare_file()
+    except Exception as exc:  # never block loading a file
+        print("Wilma Gobos: could not prepare the file:", exc)
     _subscribe()
+
+
+def _after_register():
+    """Timer: Blender hides bpy.data while an add-on registers, so everything
+    that reads the file waits until registration is over."""
+    try:
+        _prepare_file()
+    except Exception as exc:
+        print("Wilma Gobos: could not prepare the file:", exc)
 
 
 def register():
-    props.register()
-    ops.register()
-    ui.register()
-    bpy.app.handlers.load_post.append(_on_load)
-    if rig.sync_excludes not in bpy.app.handlers.depsgraph_update_post:
-        bpy.app.handlers.depsgraph_update_post.append(rig.sync_excludes)
-    _subscribe()
-    props._sync_active_preset()
-    rig.sync_excludes()
+    try:
+        props.register()
+        ops.register()
+        ui.register()
+        bpy.app.handlers.load_post.append(_on_load)
+        bpy.app.handlers.depsgraph_update_post.append(linking.on_depsgraph)
+        _subscribe()
+        bpy.app.timers.register(_after_register, first_interval=0.1)
+    except Exception:
+        unregister()  # leave nothing half-registered behind
+        raise
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_after_register):
+        bpy.app.timers.unregister(_after_register)
     bpy.msgbus.clear_by_owner(_owner)
-    if rig.sync_excludes in bpy.app.handlers.depsgraph_update_post:
-        bpy.app.handlers.depsgraph_update_post.remove(rig.sync_excludes)
-    if _on_load in bpy.app.handlers.load_post:
-        bpy.app.handlers.load_post.remove(_on_load)
+    for handlers, func in ((bpy.app.handlers.depsgraph_update_post, linking.on_depsgraph),
+                           (bpy.app.handlers.load_post, _on_load)):
+        if func in handlers:
+            handlers.remove(func)
     ui.unregister()
     ops.unregister()
     props.unregister()
     thumbs.clear()
+    icons.clear()

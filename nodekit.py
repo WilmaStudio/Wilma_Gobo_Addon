@@ -14,6 +14,8 @@ import math
 
 import bpy
 
+from .constants import GROUP_VERSION_KEY
+
 
 def srgb_to_linear(c):
     if c <= 0.04045:
@@ -364,7 +366,7 @@ def new_group(name, inputs, outputs, version):
     nb = NB(ng)
     gin = nb.node("NodeGroupInput")
     gout = nb.node("NodeGroupOutput")
-    ng["wg_version"] = version
+    ng[GROUP_VERSION_KEY] = version
     return ng, nb, gin, gout
 
 

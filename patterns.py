@@ -12,7 +12,8 @@ from collections import namedtuple
 
 import bpy
 
-from . import nodekit
+from . import library, nodekit
+from .constants import GROUP_VERSION_KEY, MAT_PATTERN
 
 GROUP_VERSION = 1
 PREFIX = "Wilma "
@@ -1445,7 +1446,10 @@ PATTERNS = [
 ]
 
 PATTERN_BY_ID = {p.id: p for p in PATTERNS}
-IMAGE = "IMAGE"
+IMAGE = "IMAGE"  # pseudo pattern id: the user's own image instead of a node group
+
+TRANSFORM = PREFIX + "Transform"
+FINISH = PREFIX + "Finish"
 
 
 def group_name(pid):
@@ -1453,54 +1457,35 @@ def group_name(pid):
 
 
 def is_current(ng):
-    return ng is not None and ng.get("wg_version") == GROUP_VERSION
+    return ng is not None and ng.get(GROUP_VERSION_KEY) == GROUP_VERSION
 
 
-def ensure(pid):
-    """The node group for a pattern, built (or rebuilt) when needed."""
+# -- group builders (used to bake the library, and as a fallback) --------------------------
+
+
+def build_pattern_group(pid):
+    """Build the node group of one pattern from its definition."""
     pat = PATTERN_BY_ID[pid]
-    ng = bpy.data.node_groups.get(group_name(pid))
-    if is_current(ng) and ng.get("wg_pattern") == pid:
-        return ng
     inputs = [("Vector", "vector", (0.0, 0.0, 0.0))] + list(pat.inputs)
     ng, _, gin, gout = nodekit.new_group(group_name(pid), inputs, [("Light", "color")],
                                           GROUP_VERSION)
-    ng["wg_pattern"] = pid
+    ng[MAT_PATTERN] = pid
     for item in ng.interface.items_tree:
-        if getattr(item, "name", "") == "Vector" and item.item_type == "SOCKET":
+        if item.item_type == "SOCKET" and item.name == "Vector":
             item.hide_value = True
     pb = PB(ng)
-    I = {s.name: s for s in gin.outputs if s.name}
-    x, y, _ = pb.sep(I["Vector"])
-    light = pat.build(pb, x, y, I)
-    if light.type != "RGBA" and light.type != "VECTOR":
+    inputs_by_name = {s.name: s for s in gin.outputs if s.name}
+    x, y, _ = pb.sep(inputs_by_name["Vector"])
+    light = pat.build(pb, x, y, inputs_by_name)
+    if light.type not in {"RGBA", "VECTOR"}:
         light = pb.rgb(light)
     pb.link(light, gout.inputs["Light"])
     nodekit.auto_layout(ng)
     return ng
 
 
-def default_inputs(pid):
-    """{input name: default value} for a pattern."""
-    out = {}
-    for spec in PATTERN_BY_ID[pid].inputs:
-        v = spec[2]
-        if len(spec) > 5 and spec[5] == "ANGLE":
-            v = math.radians(v)
-        out[spec[0]] = v
-    return out
-
-
-# -- shared helper groups: placement and finishing -------------------------------------------
-
-TRANSFORM = PREFIX + "Transform"
-FINISH = PREFIX + "Finish"
-
-
-def ensure_transform():
-    ng = bpy.data.node_groups.get(TRANSFORM)
-    if is_current(ng):
-        return ng
+def build_transform_group():
+    """Placement: flip, rotate, scale and offset the pattern space."""
     ng, _, gin, gout = nodekit.new_group(TRANSFORM, [
         ("Vector", "vector", (0.0, 0.0, 0.0)),
         ("Scale", "float", 1.0, 0.01, 100.0),
@@ -1520,10 +1505,8 @@ def ensure_transform():
     return ng
 
 
-def ensure_finish():
-    ng = bpy.data.node_groups.get(FINISH)
-    if is_current(ng):
-        return ng
+def build_finish_group():
+    """Finishing: invert, contrast, iris (round edge), strength and tint."""
     ng, _, gin, gout = nodekit.new_group(FINISH, [
         ("Light", "color", (1.0, 1.0, 1.0)),
         ("Vector", "vector", (0.0, 0.0, 0.0)),
@@ -1539,14 +1522,15 @@ def ensure_finish():
     inv = pb.gt(gin.outputs["Invert"], 0.5)
     light = pb.mix(light, pb.vsub((1.0, 1.0, 1.0), light), inv)
     # contrast around mid grey (pushes soft patterns towards black and white)
-    c = gin.outputs["Contrast"]
     bc = pb.node("ShaderNodeBrightContrast")
     pb.set(bc, "Color", light)
-    pb.set(bc, "Contrast", pb.mul(c, 100.0))
+    pb.set(bc, "Contrast", pb.mul(gin.outputs["Contrast"], 100.0))
     light = bc.outputs[0]
     x, y, _ = pb.sep(gin.outputs["Vector"])
-    r = pb.radius(x, y)
-    iris = pb.smooth(r, gin.outputs["Iris"], pb.add(gin.outputs["Iris"], pb.max(gin.outputs["Iris Softness"], 0.001)))
+    radius = pb.radius(x, y)
+    iris_start = gin.outputs["Iris"]
+    iris_end = pb.add(iris_start, pb.max(gin.outputs["Iris Softness"], 0.001))
+    iris = pb.smooth(radius, iris_start, iris_end)
     light = pb.mix(light, (0.0, 0.0, 0.0), iris)
     light = pb.mix((1.0, 1.0, 1.0), light, gin.outputs["Strength"])
     light = pb.mix(light, gin.outputs["Tint"], 1.0, blend="MULTIPLY", clamp=True)
@@ -1555,5 +1539,50 @@ def ensure_finish():
     return ng
 
 
+def all_builders():
+    """{group name: builder} for every group the add-on owns."""
+    out = {TRANSFORM: build_transform_group, FINISH: build_finish_group}
+    for pid in PATTERN_BY_ID:
+        out[group_name(pid)] = lambda pid=pid: build_pattern_group(pid)
+    return out
+
+
+# -- lookup: reuse > library > build ----------------------------------------------------
+
+
+def _ensure(name, builder, pid=None):
+    ng = bpy.data.node_groups.get(name)
+    if is_current(ng) and (pid is None or ng.get(MAT_PATTERN) == pid):
+        return ng
+    ng = library.load(name, GROUP_VERSION)
+    return ng if ng is not None else builder()
+
+
+def ensure(pid):
+    """The node group of a pattern: already in the file, appended from the
+    prebuilt library, or (fallback) built from its definition."""
+    return _ensure(group_name(pid), lambda: build_pattern_group(pid), pid)
+
+
+def ensure_transform():
+    return _ensure(TRANSFORM, build_transform_group)
+
+
+def ensure_finish():
+    return _ensure(FINISH, build_finish_group)
+
+
+def default_inputs(pid):
+    """{input name: default value} for a pattern (angles in radians)."""
+    out = {}
+    for spec in PATTERN_BY_ID[pid].inputs:
+        v = spec[2]
+        if len(spec) > 5 and spec[5] == "ANGLE":
+            v = math.radians(v)
+        out[spec[0]] = v
+    return out
+
+
 def all_groups():
+    """Every node group this add-on created in the current file."""
     return [g for g in bpy.data.node_groups if g.name.startswith(PREFIX)]

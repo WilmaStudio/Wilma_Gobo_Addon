@@ -1,9 +1,36 @@
 WILMA GOBOS
 Wilma Studio | https://wilmastudio.co
-Version 1.4.5 | Blender 5.2+
+Version 1.5.2 | Blender 5.2+
 
 Procedural gobo (shadow-pattern) spot lights. Everything is built from shader
 nodes, so there are no image files to manage and every pattern can be tuned.
+
+WHAT'S NEW IN 1.5.x
+- Much faster. The 43 pattern node groups now ship pre-built in
+  data/patterns.blend and are appended on demand (milliseconds) instead of
+  being generated node by node (up to several seconds per pattern). Applying
+  all 128 presets went from about 31 s to about 2 s. Light creation, preset
+  switching and the Outliner exclude list no longer do needless work, and
+  the exclude check no longer runs while you move objects or play an
+  animation.
+- 1.5.1: fixed the install error ("'_RestrictData' object has no attribute
+  'collections'"), registration/removal now leaves nothing behind, coloured icons.
+- 1.5.2: panels show no explanatory text, only controls.
+- Redesigned panels: a bigger Add button, the active light on top with
+  Gobo On/Off, Duplicate and Remove, and Pattern / Placement / Finish as
+  tidy sub-panels. New controls: Focus distance, pattern Rotation and
+  Offset, Strength, Contrast, Tint and Iris (round edge). Haze now has its
+  own panel with a switch and a density slider. The Light panel also edits
+  the Key / Fill / Rim lights.
+- New "Duplicate Gobo Light" button: a plain Shift+D leaves the hidden
+  pattern plane behind, this copies the light with its own pattern.
+- Fixed: the exclude list stopped following Outliner drag and drop after
+  opening a .blend file.
+- Fixed: "Custom Image" without a file no longer tints the light magenta;
+  a white placeholder is used until you pick an image.
+- Code reorganised into small modules (constants, rig, linking, lights,
+  atmosphere, props, ops, ui) and the pattern builders are unchanged:
+  every group and all 128 presets are identical to 1.4.5.
 
 WHAT'S NEW IN 1.4.5
 - Exclude from Light reworked around one shared "Wilma Excluded" collection:
@@ -116,6 +143,14 @@ USAGE
 INSTALL
 Blender 5.2: Preferences > Get Extensions > drop-down menu > Install from
 Disk, choose this ZIP, enable Wilma Gobos.
+
+
+DEVELOPERS
+After changing a pattern in patterns.py (or GROUP_VERSION), rebuild the
+library with Blender 5.2:
+    blender -b --factory-startup --python tools/build_library.py
+Set the environment variable WILMA_GOBO_DEV=1 to ignore the library and
+build groups from code while you work.
 
 CREDITS AND LICENSE
 This build is derived from the Open Shadow 0.1.0 source package. The original
